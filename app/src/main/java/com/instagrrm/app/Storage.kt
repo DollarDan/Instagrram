@@ -4,7 +4,10 @@ import android.content.Context
 import android.net.Uri
 import android.os.Environment
 import android.os.StatFs
+import android.content.Intent
 import android.widget.Toast
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
@@ -76,12 +79,36 @@ fun StorageScreen(folders: List<Folder>, onPlay: (Sess) -> Unit, onBack: () -> U
     }
     val ops = rememberFileOps { round++ }
     ops.Dialogs()
+    var sheet by remember { mutableStateOf<Pair<List<CItem>, String>?>(null) }
+    var reading by remember { mutableStateOf(false) }
+    val folderPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocumentTree()) { uri ->
+        if (uri != null) {
+            try {
+                ctx.contentResolver.takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            } catch (e: Exception) { }
+            val name = DocumentFile.fromTreeUri(ctx, uri)?.name ?: "Folder"
+            reading = true
+            scope.launch {
+                val found = withContext(Dispatchers.IO) {
+                    scanFolder(ctx, uri.toString()).videos.mapNotNull { probe(ctx, Uri.parse(it.uri), it.name, name) }
+                }
+                reading = false
+                if (found.isEmpty()) toast("No videos found in that folder") else sheet = found to (name + "_compressed")
+            }
+        }
+    }
+    if (reading) androidx.compose.material3.AlertDialog(
+        onDismissRequest = {}, confirmButton = {},
+        title = { Text("Reading videos…") },
+        text = { androidx.compose.material3.CircularProgressIndicator(color = Amber) }
+    )
 
     val line = remember(round) { storageLine() }
     val st = remember(round) { StatFs(Environment.getExternalStorageDirectory().path) }
     val usedFrac = ((st.totalBytes - st.availableBytes).toFloat() / st.totalBytes).coerceIn(0f, 1f)
-    val biggest = stats.values.flatMap { it.videos }.sortedByDescending { it.size }.take(5)
+    val biggest = folders.flatMap { f -> (stats[f.uri]?.videos ?: emptyList()).map { it to f.name } }.sortedByDescending { it.first.size }.take(5)
 
+    Box(Modifier.fillMaxSize()) {
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp)) {
         Row(Modifier.fillMaxWidth().height(48.dp), verticalAlignment = Alignment.CenterVertically) {
             Text("←", fontSize = 24.sp, modifier = Modifier.clickable(onClick = onBack).padding(end = 14.dp, top = 8.dp, bottom = 8.dp))
@@ -108,7 +135,7 @@ fun StorageScreen(folders: List<Folder>, onPlay: (Sess) -> Unit, onBack: () -> U
         }
         Label("Largest videos")
         if (biggest.isEmpty()) Text(if (stats.size < folders.size) "Scanning…" else "No videos found.", color = Muted)
-        biggest.forEach { m ->
+        biggest.forEach { (m, fname) ->
             Card(Modifier.padding(bottom = 8.dp)) {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.padding(vertical = 4.dp)) {
                     Text(m.name, maxLines = 1)
@@ -117,7 +144,12 @@ fun StorageScreen(folders: List<Folder>, onPlay: (Sess) -> Unit, onBack: () -> U
                         ActionBtn("Play") { onPlay(Sess("Largest videos", listOf(m), true, true)) }
                         ActionBtn("Move") { ops.move(listOf(m)) }
                         ActionBtn("Delete", Danger) { ops.delete(listOf(m)) }
-                        ActionBtn("Compress") { toast("Compression arrives in phase 3") }
+                        ActionBtn("Compress") {
+                            scope.launch {
+                                val ci = withContext(Dispatchers.IO) { probe(ctx, Uri.parse(m.uri), m.name, fname) }
+                                if (ci == null) toast("Could not read this video") else sheet = listOf(ci) to ""
+                            }
+                        }
                     }
                 }
             }
@@ -136,8 +168,14 @@ fun StorageScreen(folders: List<Folder>, onPlay: (Sess) -> Unit, onBack: () -> U
         Text(
             "Compress a folder… (opens file manager)", color = Bg, fontWeight = FontWeight.Bold,
             modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).background(Amber)
-                .clickable { toast("Compression arrives in phase 3") }.padding(14.dp)
+                .clickable { folderPicker.launch(null) }.padding(14.dp)
         )
         Spacer(Modifier.height(24.dp))
+    }
+    sheet?.let { (list, sub) ->
+        CompressSheet(list, true, sub,
+            onStart = { job -> startJob(ctx, job); sheet = null; toast("Compression started. Progress is in the notification") },
+            onCrop = null, onDismiss = { sheet = null })
+    }
     }
 }

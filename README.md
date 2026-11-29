@@ -1,4 +1,4 @@
-# Instagrrm - Phase 2 (core app + gallery + storage)
+# Instagrrm - Phase 4 (core + gallery + storage + compression + links)
 
 Native Android (Kotlin + Jetpack Compose + Media3), for a Samsung S24 (Android 14).
 
@@ -32,3 +32,35 @@ To get a file you can copy to the phone: Build > Build Bundle(s) / APK(s) > Buil
 - Delete asks first. Files go to the Android recycle bin when possible; the dialog tells you if any cannot and will be deleted permanently.
 - Storage card on Home shows used and free space and opens the Storage screen: folder sizes, five largest videos (Play, Move, Delete), Clear temp files, Free memory.
 - Compress buttons are placeholders until Phase 3.
+
+## Added in Phase 3
+- Share photos or videos from the gallery to Instagrrm. Photos and videos shared together: it asks which kind first.
+- Photos: 6 options (3000x4000 ... 600x800, free-form Crop), quality slider. 600x800 keeps no metadata; the others keep time + location. Crop shows each photo in turn.
+- Videos: 5 options (original size smallest HEVC, UHD, QHD, FHD, HD), options that would enlarge are greyed out, estimated savings per option, frame rate Original / 30 / 24.
+- Runs in the background with a progress notification ("Video 2 of 5, 40%"). Pauses between files if the battery is below 15% (not charging) or the phone is too hot. Skips files already compressed. If the result is not smaller than the original, it is skipped.
+- Output goes to DCIM/MODIFIED, named ParentFolder_OriginalName. Compress a folder (Storage screen) saves into DCIM/MODIFIED/<Folder>_compressed. Storage > Largest videos > Compress works on one file.
+- "Delete originals after saving": when finished, a notification appears; tap it and Android asks to move the originals to the recycle bin.
+- Failed files are stored and will show in Recent links in phase 4.
+- minSdk is now 29 (Android 10).
+
+## Phase 4
+- Recent links (link icon on Home): newest first, last 100. Downloaded (green), Downloading (yellow), Failed (red) with the full error. Buttons: Open, Copy, Delete, Retry on failed ones, Clear all. Only successful links drop off after 100. Compression failures from phase 3 are listed here too. Tapping the Instagram download notification opens this screen.
+- Paste box on Home and links shared from Instagram / YouTube behave the same way.
+- Instagram: starts silently, best quality, notification "Downloading..." then "Saved: <title>" or "Failed". Carousels download every item. A profile link downloads every video. First tries without login, then each saved account in turn (accounts are at the bottom of Home; they need the sessionid cookie, not the password).
+- YouTube: a pop-up asks Video or Audio (MP3) and the resolution. Android requires a notification for background work, so a silent minimal one appears and disappears when it finishes.
+- Everything saves to the Downloads folder. Downloads are not added to the app automatically.
+- "Update downloader" (bottom of Home) updates the bundled yt-dlp. Do this whenever downloads start failing.
+- Metadata fix: the app now asks for photo, video and location access so shared photos and videos keep their original location and time. Choose "Allow all" for photos and videos.
+
+## Phase 4 fixes (4.1)
+- Log in on the real Instagram / Google page (bottom of Home) instead of typing cookies. YouTube also has a Paste option for a cookies.txt export.
+- The bundled downloader now updates itself about once a day, and YouTube links are retried with different client modes before giving up.
+- Instagram links drop tracking parameters; a single photo post falls back to its preview image.
+- Error messages explain what to do (log in, update, retry).
+- The Android "16 KB compatibility" message comes from the downloader's own libraries and is harmless. Tap "Don't show again".
+
+## Phase 4 v2 (4.2)
+- Downloading now follows the logic of the older app that worked: same yt-dlp library version (0.17.2), same format choices, no pre-check of the link, Instagram's own media info when logged in, and image fallbacks for photo posts and carousels. Profile links save into Downloads/<profile>.
+- YouTube now also shows "Downloading...", then "Saved: <title>" or "Failed: <reason>" notifications.
+- The YouTube pop-up offers Video or Audio and Best / 2160p / 1440p / 1080p / 720p / 480p.
+

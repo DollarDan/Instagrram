@@ -60,7 +60,7 @@ fun Label(t: String) = Text(
 
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
-fun HomeScreen(onStart: (Sess, Int) -> Unit, onGallery: (Folder) -> Unit, onStorage: () -> Unit) {
+fun HomeScreen(onStart: (Sess, Int) -> Unit, onGallery: (Folder) -> Unit, onStorage: () -> Unit, onLinks: () -> Unit, onLogin: (String) -> Unit) {
     val ctx = LocalContext.current
     val scope = rememberCoroutineScope()
     var folders by remember { mutableStateOf(Store.folders) }
@@ -74,6 +74,11 @@ fun HomeScreen(onStart: (Sess, Int) -> Unit, onGallery: (Folder) -> Unit, onStor
     var nameDialog by remember { mutableStateOf(false) }
     var newName by remember { mutableStateOf("") }
     var pending by remember { mutableStateOf<Sess?>(null) }
+    var ytUrl by remember { mutableStateOf<String?>(null) }
+    var accounts by remember { mutableStateOf(Store.accounts) }
+    var ytSet by remember { mutableStateOf(Store.ytCookie.isNotBlank()) }
+    var pasteYt by remember { mutableStateOf(false) }
+    var updating by remember { mutableStateOf(false) }
 
     fun begin(s: Sess, sleep: Boolean) { if (sleep) pending = s else onStart(s, 0) }
     fun play(f: Folder) {
@@ -134,12 +139,13 @@ fun HomeScreen(onStart: (Sess, Int) -> Unit, onGallery: (Folder) -> Unit, onStor
         return
     }
 
+    Box(Modifier.fillMaxSize()) {
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp)) {
         Row(Modifier.fillMaxWidth().height(48.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                 IgIcon(); Text("Instagrrm", fontSize = 20.sp, fontWeight = FontWeight.Bold)
             }
-            Box(Modifier.clickable { toast("Recent links arrive in phase 4") }.padding(8.dp)) { LinkIcon() }
+            Box(Modifier.clickable { onLinks() }.padding(8.dp)) { LinkIcon() }
         }
         Spacer(Modifier.height(8.dp))
         Card(Modifier.padding(bottom = 8.dp)) {
@@ -147,7 +153,15 @@ fun HomeScreen(onStart: (Sess, Int) -> Unit, onGallery: (Folder) -> Unit, onStor
                 if (link.isEmpty()) Text("Paste YouTube or Instagram link", color = Muted, fontSize = 14.sp)
                 BasicTextField(link, { link = it }, singleLine = true, textStyle = androidx.compose.ui.text.TextStyle(color = Color.White, fontSize = 14.sp), cursorBrush = SolidColor(Amber))
             }
-            Ring("↓", Amber, true, "Download") { toast("Downloading arrives in phase 4") }
+            Ring("↓", Amber, true, "Download") {
+                val u = extractUrl(link)
+                when {
+                    u == null -> toast("Paste a YouTube or Instagram link")
+                    isInstagram(u) -> { val r = newRec(u, "ig"); startDownload(ctx, r.id); link = ""; toast("Instagram download started") }
+                    isYoutube(u) -> { ytUrl = u; link = "" }
+                    else -> toast("Only YouTube and Instagram links are supported")
+                }
+            }
         }
         Card(Modifier.padding(bottom = 8.dp)) {
             Ring("▶", Amber, true, "Play single video") { singlePicker.launch(arrayOf("video/*")) }
@@ -185,12 +199,53 @@ fun HomeScreen(onStart: (Sess, Int) -> Unit, onGallery: (Folder) -> Unit, onStor
             Text("›", color = Muted)
         }
         Label("Instagram accounts")
-        Card(Modifier.clickable { toast("Account setup arrives in phase 4") }) {
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.padding(vertical = 4.dp)) {
-                listOf("Account 1", "Account 2", "Account 3").forEach { Text("$it  ·  Not set", color = Muted) }
+        Card {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth()) {
+                accounts.forEachIndexed { i, a ->
+                    val set = a.second.isNotBlank()
+                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Column(Modifier.weight(1f)) {
+                            Text("Instagram account ${i + 1}")
+                            Text(if (set) "Logged in" else "Not set", color = if (set) Color(0xFF4CC38A) else Muted, fontSize = 13.sp)
+                        }
+                        ActionBtn(if (set) "Re-login" else "Log in") { onLogin("ig:$i") }
+                        if (set) ActionBtn("Clear", Danger) {
+                            accounts = accounts.toMutableList().also { it[i] = "" to "" }
+                            Store.accounts = accounts
+                        }
+                    }
+                }
+                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Column(Modifier.weight(1f)) {
+                        Text("YouTube")
+                        Text(if (ytSet) "Logged in" else "Not set", color = if (ytSet) Color(0xFF4CC38A) else Muted, fontSize = 13.sp)
+                    }
+                    ActionBtn(if (ytSet) "Re-login" else "Log in") { onLogin("yt") }
+                    ActionBtn("Paste") { pasteYt = true }
+                    if (ytSet) ActionBtn("Clear", Danger) { Store.ytCookie = ""; ytSet = false }
+                }
+            }
+        }
+        Text(
+            "Instagram links are tried without login first, then with each saved account. YouTube asks for a login when it suspects a bot. Logging in opens the real site; the app keeps only the session cookies on this phone.",
+            color = Muted, fontSize = 12.sp, modifier = Modifier.padding(start = 4.dp, top = 8.dp, bottom = 8.dp)
+        )
+        ActionBtn(if (updating) "Updating downloader…" else "Update downloader") {
+            if (!updating) {
+                updating = true
+                scope.launch {
+                    val msg = withContext(Dispatchers.IO) {
+                        Ytdl.ensure(ctx) ?: try { Ytdl.update(ctx) } catch (e: Throwable) { "Update failed: ${e.message}" }
+                    }
+                    updating = false
+                    toast(msg)
+                }
             }
         }
         Spacer(Modifier.height(24.dp))
+    }
+    ytUrl?.let { u -> YoutubeSheet(u) { ytUrl = null } }
+    if (pasteYt) PasteDialog({ t -> Store.ytCookie = "RAW\n$t"; ytSet = true; pasteYt = false }) { pasteYt = false }
     }
 }
 
